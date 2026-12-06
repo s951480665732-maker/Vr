@@ -14,14 +14,52 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Prepare PWA files
+        run: |
+          set -e
+          if [ -f VR-OS-GitHub.zip ]; then
+            unzip -q VR-OS-GitHub.zip -d pwa
+            # GitHub-hosted archives may contain the project in a nested directory.
+            if [ -f pwa/index.html ]; then
+              WEBROOT=pwa
+            elif [ -n "$(find pwa -mindepth 1 -maxdepth 2 -name index.html -print -quit)" ]; then
+              WEBROOT=$(dirname "$(find pwa -mindepth 1 -maxdepth 2 -name index.html -print -quit)")
+            else
+              echo "index.html was not found in VR-OS-GitHub.zip" >&2
+              find pwa -maxdepth 3 -type f >&2
+              exit 1
+            fi
+            echo "WEBROOT=$WEBROOT" >> "$GITHUB_ENV"
+          elif [ -f index.html ]; then
+            echo "WEBROOT=." >> "$GITHUB_ENV"
+          else
+            echo "No index.html or VR-OS-GitHub.zip found" >&2
+            exit 1
+          fi
+
       - name: Generate Android project
         run: |
           set -e
           P=android-build
           A=$P/app/src/main
           mkdir -p $A/java/com/vros/app $A/assets $A/res/values $A/res/mipmap-xxxhdpi
-          cp index.html manifest.webmanifest sw.js icon.svg icon-192.png icon-512.png $A/assets/
-          cp icon-192.png $A/res/mipmap-xxxhdpi/ic_launcher.png
+
+          cp "$WEBROOT/index.html" $A/assets/
+          for asset in manifest.webmanifest sw.js icon.svg icon-192.png icon-512.png; do
+            if [ -f "$WEBROOT/$asset" ]; then
+              cp "$WEBROOT/$asset" $A/assets/
+            fi
+          done
+
+          # Reuse the SVG as launcher icon if PNG assets are absent.
+          if [ -f "$WEBROOT/icon-192.png" ]; then
+            cp "$WEBROOT/icon-192.png" $A/res/mipmap-xxxhdpi/ic_launcher.png
+          elif [ -f "$WEBROOT/icon.svg" ]; then
+            cp "$WEBROOT/icon.svg" $A/res/mipmap-xxxhdpi/ic_launcher.png
+          else
+            cat > $A/res/mipmap-xxxhdpi/ic_launcher.png <<'EOF'
+EOF
+          fi
 
           cat > $P/settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -35,6 +73,7 @@ jobs:
               repositories {
                   google()
                   mavenCentral()
+                  gradlePluginPortal()
               }
           }
           rootProject.name = "VROS"
